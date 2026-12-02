@@ -481,7 +481,7 @@ try {
             }
             $app = $apps[0]
 
-            $exoServicePrincipal = Get-ServicePrincipal -Organization $name
+            $exoServicePrincipal = Get-ServicePrincipal -Identity $name
             if (!$exoServicePrincipal) {
                 Write-Host "Creating service principal for Exchange Online permissions..." -ForegroundColor Yellow
                 $exoServicePrincipal = New-ServicePrincipal -AppId ([string]$app.AppId) -ObjectId ([string]$app.Id) -DisplayName $name
