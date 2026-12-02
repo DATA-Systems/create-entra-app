@@ -93,7 +93,7 @@ function Connect-ToMicrosoftEntra {
             "Directory.Read.All"
         )
         if ($BrowserLogin) {
-            Connect-Entra -NoWelcome -UseDeviceCode -Scopes $scopes
+            Connect-Entra -NoWelcome -UseDeviceCode -Scopes $scopes 6>&1 | Out-Host
         } else {
             Connect-Entra -NoWelcome -Scopes $scopes
         }
