@@ -1,0 +1,9 @@
+{
+    "ExchangeOnlinePermissions": [
+        {
+            "EntraAppName": "GDI",
+            "UserPrincipalName": "user@domain.com",
+            "AccessRights": "FullAccess"
+        }
+    ]
+}

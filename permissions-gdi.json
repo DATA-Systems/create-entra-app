@@ -1,0 +1,23 @@
+{
+    "EntraApplication": {
+        "Name": "GDI",
+        "SecretLifetimeMonths": 120,
+        "Permission": [
+            {
+                "ResourceAppId": "Microsoft Graph",
+                "ResourceAccess": [
+                    {
+                        "Id": "Mail.Send",
+                        "Type": "Role"
+                    }
+                ]
+            }
+        ]
+    },
+    "ExchangeOnlinePermissions": [
+        {
+            "UserPrincipalName": "user@domain.com",
+            "AccessRights": "FullAccess"
+        }
+    ]
+}
