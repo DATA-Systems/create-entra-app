@@ -32,6 +32,10 @@ Get both resource and permission ID(s), if multiple seperated by comma (",")<br>
 
 ## known problems
 
+### Browser Auth: You have no access to that resource
+The Microsoft Conditional Access Policy "Block device code flow" blocks the acces.<br>
+Temporary deaktivate the policy or create an exeption.
+
 ### Get-ServicePrincipal: Object 'GDI' not found
 
 **Error message (English):**
