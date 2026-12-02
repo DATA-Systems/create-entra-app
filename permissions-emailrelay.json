@@ -1,6 +1,6 @@
 {
     "EntraApplication": {
-        "Name": "E-MailRelay Test",
+        "Name": "E-MailRelay",
         "SecretLifetimeMonths": 120,
         "Permission": [
             {

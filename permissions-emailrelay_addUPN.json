@@ -1,7 +1,7 @@
 {
     "ExchangeOnlinePermissions": [
         {
-            "EntraAppName": "E-MailRelay Test",
+            "EntraAppName": "E-MailRelay",
             "UserPrincipalName": "user@domain.com",
             "AccessRights": "FullAccess"
         }
