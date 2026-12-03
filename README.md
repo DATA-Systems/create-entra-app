@@ -1,45 +1,177 @@
-# create-entra-app
+# Create Microsoft Entra apps
 
-Script to create M365 Entra Apps.<br>
-Needs an "permission.json" like the exmaples and creates an "auth_credentials.json" with ID´s and the ClientSecret.<br>
-Also can gather IDs for named permissions.
+A PowerShell script for creating Microsoft Entra app registrations, assigning configured API permissions, granting consent for application permissions, and optionally granting Exchange Online mailbox access.
+
+The script writes the app and client-secret details to a JSON credentials file. It can also look up resource and permission IDs by name.
+
+## Contents
+
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Permission configuration](#permission-configuration)
+- [Look up resource and permission IDs](#look-up-resource-and-permission-ids)
+- [Output and secret handling](#output-and-secret-handling)
+- [Troubleshooting](#troubleshooting)
 
 ## Requirements
 
-[Powershell 7 (pwsh)](https://learn.microsoft.com/de-de/powershell/scripting/install/install-powershell-on-windows)
+- PowerShell 7 or later (`pwsh`): [Install PowerShell](https://learn.microsoft.com/powershell/scripting/install/installing-powershell)
+- An account authorized to create app registrations and grant the configured permissions in the target tenant.
+- For mailbox permissions, an account authorized to manage the relevant Exchange Online mailboxes.
 
-## Usage
+The script installs and imports the `Microsoft.Entra` and `ExchangeOnlineManagement` PowerShell modules if needed.
 
-### Create an Entra APP
-`.\create-entra-app.ps1 [-PermissionFilePath .\permissions-emailrelay.json] [-CredentialOutputPath .\auth_credentials.json]`
+## Quick start
 
-#### Using Browser Authentifikation
-We advise using the browser login to prevent to many accounts beeing logged into the windows profile.<br>
-Also this bypasses WAV (interactive login in an spezial window) problems which often accour because of incompatible Powershell-Modules.
-Login for Entra is needed two times.<br>
-`.\create-entra-app.ps1 [-PermissionFilePath .\permissions-emailrelay.json] [-CredentialOutputPath .\auth_credentials.json] -Browserlogin`
+1. Choose and review a sample permission file, such as [`permissions-emailrelay.json`](permissions-emailrelay.json).
+2. Update its application name, permissions, and any mailbox UPNs for your tenant if needed.
+3. From the repository directory, run:
 
-### Get Permission ID´s (config supports names)
+   ```powershell
+   .\create-entra-app.ps1 `
+     -PermissionFilePath .\permissions-emailrelay.json `
+     -CredentialOutputPath .\auth_credentials.json `
+     -BrowserLogin
+   ```
 
-Get permission ID(s), if multiple seperated by comma (",")<br>
-`.\create-entra-app.ps1 -GetEntraPermissionID "SMTP.SendAsApp,POP.AccessAsApp" -ResourceID 00000002-0000-0ff1-ce00-000000000000`
+`-BrowserLogin` uses device-code sign-in for Microsoft Entra and Exchange Online. Use it when the regular interactive sign-in flow causes issues, such as problems with the PowerShell authentication window or multiple signed-in accounts. Omit it to use the standard interactive sign-in flow; device-code sign-in may be blocked by your organization's Conditional Access policy.
 
-Get resource ID<br>
-`.\create-entra-app.ps1 -GetEntraPermissionID SMTP.SendAsApp -ResourceID 00000002-0000-0ff1-ce00-000000000000`
+The script connects to Microsoft Entra, creates the app registration and service principal, applies the configured permissions, and writes credentials to the output path. If the file configures Exchange Online mailbox permissions, the script also connects to Exchange Online and applies them. You may need to sign in separately to Microsoft Entra and Exchange Online.
 
-Get both resource and permission ID(s), if multiple seperated by comma (",")<br>
-`.\create-entra-app.ps1 -GetEntraPermissionID "SMTP.SendAsApp,POP.AccessAsApp" -GetEntraResourceID "Office 365 Exchange Online"`
+> [!IMPORTANT]
+> Review every requested permission before running the script. It can grant tenant-wide application permissions and admin consent; only request permissions the application needs.
 
-## known problems
+## Permission configuration
 
-### Browser Auth: You have no access to that resource
-The Microsoft Conditional Access Policy "Block device code flow" blocks the acces.<br>
-Temporary deaktivate the policy or create an exeption.
+Permission files are JSON. The `EntraApplication` section creates an app registration. Each item in `Permission` identifies a resource and its requested permissions:
 
-### Get-ServicePrincipal: Object 'GDI' not found
+| Property | Purpose |
+| --- | --- |
+| `Name` | Display name for the app registration. |
+| `SecretLifetimeMonths` | Client-secret lifetime in months. |
+| `ResourceAppId` | Resource application ID, or a resource display name such as `Microsoft Graph`. |
+| `ResourceAccess` | Permissions requested from that resource. |
+| `ResourceAccess[].Id` | Permission ID. App-role values can also be given by name (for example, `Mail.Send`). |
+| `ResourceAccess[].Type` | `Role` for an application permission or `Scope` for a delegated permission. |
 
-**Error message (English):**
+Example:
+
+```json
+{
+  "EntraApplication": {
+    "Name": "Example application",
+    "SecretLifetimeMonths": 12,
+    "Permission": [
+      {
+        "ResourceAppId": "Microsoft Graph",
+        "ResourceAccess": [
+          {
+            "Id": "Mail.Send",
+            "Type": "Role"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+For Exchange Online mailbox access, add an `ExchangeOnlinePermissions` array. The app created in the same file is used for these entries:
+
+| Property | Purpose |
+| --- | --- |
+| `UserPrincipalName` | Mailbox UPN to grant access to. |
+| `AccessRights` | Exchange mailbox access right to grant, such as `FullAccess`. |
+| `EntraAppName` | Existing app's display name. Include this when granting mailbox access to an app defined outside this permission file; omit it when `EntraApplication` is defined in the same file. |
+
+```json
+{
+  "EntraApplication": {
+    "Name": "Example application",
+    "SecretLifetimeMonths": 12,
+    "Permission": []
+  },
+  "ExchangeOnlinePermissions": [
+    {
+      "UserPrincipalName": "user@example.com",
+      "AccessRights": "FullAccess"
+    }
+  ]
+}
+```
+
+To grant mailbox access to an app that already exists, use an `ExchangeOnlinePermissions` entry with its `EntraAppName` instead of defining `EntraApplication`. See [`permissions-emailrelay_addUPN.json`](permissions-emailrelay_addUPN.json) for the format.
+
+```json
+{
+  "ExchangeOnlinePermissions": [
+    {
+      "EntraAppName": "Existing app name",
+      "UserPrincipalName": "user@example.com",
+      "AccessRights": "FullAccess"
+    }
+  ]
+}
+```
+
+> [!NOTE]
+> Resource names are resolved using the resource display name. Permission names are resolved against the resource's app roles; use permission GUIDs for delegated scopes or whenever name resolution is unavailable.
+
+The sample files are applications specific.<br>Use as samples to create own one.
+
+| File | Example |
+| --- | --- |
+| [`permissions-emailrelay.json`](permissions-emailrelay.json) | Exchange Online `SMTP.SendAsApp` and mailbox access |
+| [`permissions-gdi.json`](permissions-gdi.json) | Microsoft Graph `Mail.Send` and mailbox access |
+| [`permissions-intune-exports.json`](permissions-intune-exports.json) | Microsoft Graph application permissions |
+| [`permissions-shopware_smtp.json`](permissions-shopware_smtp.json) | Exchange Online SMTP and mailbox access |
+| [`permissions-swyxon.json`](permissions-swyxon.json) | Microsoft Graph permissions specified by ID |
+| [`permissions-wpo365.json`](permissions-wpo365.json) | Microsoft Graph `Mail.Send` and mailbox access |
+| `*_addUPN.json` | Grant mailbox access to an existing app |
+
+## Look up resource and permission IDs
+
+Look up a resource application ID by its display name:
+
+```powershell
+.\create-entra-app.ps1 -GetEntraResourceID "Office 365 Exchange Online"
+```
+
+Look up one or more app-role permission IDs by resource application ID. Separate multiple permission names with commas:
+
+```powershell
+.\create-entra-app.ps1 `
+  -GetEntraPermissionID "SMTP.SendAsApp,POP.AccessAsApp" `
+  -ResourceId "00000002-0000-0ff1-ce00-000000000000"
+```
+
+The `-GetEntraResourceID` and `-GetEntraPermissionID` options can be combined to resolve a permission using the resource display name:
+
+```powershell
+.\create-entra-app.ps1 `
+  -GetEntraPermissionID "SMTP.SendAsApp,POP.AccessAsApp" `
+  -GetEntraResourceID "Office 365 Exchange Online"
+```
+
+## Output and secret handling
+
+The credentials JSON contains the tenant ID, client ID, app name, client secret, secret expiry, and OpenID Connect metadata URL. See [`_EXAMPLE-RESULT_auth_credentials.json`](_EXAMPLE-RESULT_auth_credentials.json) for its structure. When mailbox permissions are configured, the script adds the related Exchange Online UPNs if the credentials file already exists at the output path.
+
+> [!WARNING]
+> Treat the credentials file as a secret. Do not commit it, share it, or store it in an unprotected location. Restrict access, use an approved secrets manager for deployment, and rotate or revoke the client secret if it is exposed.
+
+## Troubleshooting
+
+### Device-code sign-in is blocked
+
+If Conditional Access blocks device-code sign-in, the `-BrowserLogin` flow may fail with an access error. Use an organization-approved sign-in method or contact your Entra administrator; do not disable a Conditional Access policy without authorization.
+
+### Exchange Online reports that a service principal was not found
+
+An error such as the following has been observed during service-principal lookup:
+
 ```text
 The operation couldn't be performed because the object 'GDI' couldn't be found on 'X.X.PROD.OUTLOOK.COM'.
 ```
-At the moment, this issue is known but not yet resolved. The error can occur during the validation or lookup of the Exchange Online service principal. Despite the error message, creation of the Exchange Online service principal and the required permissions is completed successfully and does not affect the functionality of the application.
+
+This is a known, unresolved Exchange Online lookup issue. In observed runs, app and mailbox-permission setup has still completed successfully despite the message. Check the Exchange Online service principal and the mailbox's permissions to confirm they are present; investigate further if either is missing.
