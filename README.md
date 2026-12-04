@@ -121,7 +121,7 @@ The script resolves the UPN to the mailbox's primary SMTP address, creates a cus
 > [!IMPORTANT]
 > Exchange Online Application RBAC grants are additive with Microsoft Entra application permissions. To limit `Mail.Send` to the scoped mailbox, remove any tenant-wide Microsoft Graph `Mail.Send` application permission from the app and revoke its existing admin consent before running this configuration. Keeping that Graph grant means the app can still send as other mailboxes. The script checks for an existing Graph `Mail.Send` app-role assignment and stops if it finds one. `ExchangeOnlinePermissions` is separate mailbox delegation (for example, `FullAccess`) and does not scope application `Mail.Send`.
 
-To grant mailbox access to an app that already exists, use an `ExchangeOnlinePermissions` entry with its `EntraAppName` instead of defining `EntraApplication`. See [`permissions-emailrelay_addUPN.json`](permissions-emailrelay_addUPN.json) for the format.
+To grant mailbox access to an app that already exists, use `EntraAppName`.
 
 ```json
 {
