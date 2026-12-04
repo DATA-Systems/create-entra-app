@@ -1,9 +1,9 @@
 {
-    "ExchangeOnlinePermissions": [
+    "ExchangeOnlineAppPermissions": [
         {
             "EntraAppName": "GDI",
             "UserPrincipalName": "user@domain.com",
-            "AccessRights": "FullAccess"
+            "Role": "Application Mail.Send"
         }
     ]
 }

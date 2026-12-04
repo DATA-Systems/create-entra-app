@@ -7,5 +7,5 @@ auth_credentials.json
 !permissions-shopware_smtp.json
 !permissions-swyxon.json
 !permissions-wpo365.json
-!permissions-gdi_addUPN.json
+!permissions-gdi_addMailbox.json
 !permissions-gdi.json
