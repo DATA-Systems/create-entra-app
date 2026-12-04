@@ -128,6 +128,80 @@ function Connect-ToMicrosoftExchangeOnline {
     }
 }
 
+function Find-EntraApplicationServicePrincipal {
+    param(
+        [Parameter(Mandatory=$true)]
+        [string]$DisplayName
+    )
+
+    $escapedDisplayName = $DisplayName.Replace("'", "''")
+    $apps = @(Get-EntraServicePrincipal -Filter "DisplayName eq '$escapedDisplayName'" -ErrorAction Stop)
+    if ($apps.Count -eq 0) {
+        throw "Failed to find Entra application with name '$DisplayName'."
+    }
+    if ($apps.Count -gt 1) {
+        throw "Multiple Entra applications found with name '$DisplayName'; use a unique EntraAppName."
+    }
+
+    return $apps[0]
+}
+
+function Get-OrCreateExchangeOnlineServicePrincipal {
+    param(
+        [Parameter(Mandatory=$true)]
+        [object]$EntraApp,
+        [Parameter(Mandatory=$true)]
+        [string]$DisplayName
+    )
+
+    # Match by AppId because display-name lookups may not resolve consistently.
+    $exoServicePrincipals = @(Get-ServicePrincipal -Identity ([string]$EntraApp.AppId) -ErrorAction SilentlyContinue |
+        Where-Object { $_.AppId -eq [string]$EntraApp.AppId })
+    if ($exoServicePrincipals.Count -gt 1) {
+        throw "Multiple Exchange Online service principals found for AppId '$($EntraApp.AppId)'."
+    }
+    if ($exoServicePrincipals.Count -eq 0) {
+        Write-Host "Creating service principal for Exchange Online permissions..." -ForegroundColor Yellow
+        $exoServicePrincipal = New-ServicePrincipal -AppId ([string]$EntraApp.AppId) -ObjectId ([string]$EntraApp.Id) -DisplayName $DisplayName -ErrorAction Stop
+        if (!$exoServicePrincipal) {
+            throw "Failed to create service principal for Exchange Online permissions."
+        }
+        return $exoServicePrincipal
+    }
+
+    Write-Host "Service principal '$DisplayName' for Exchange Online permissions already exists, using existing one..." -ForegroundColor Yellow
+    return $exoServicePrincipals[0]
+}
+
+function Assert-NoTenantWideGraphMailSend {
+    param(
+        [Parameter(Mandatory=$true)]
+        [object]$EntraApp
+    )
+
+    $graphAppId = "00000003-0000-0000-c000-000000000000"
+    $graphServicePrincipals = @(Get-EntraServicePrincipal -Filter "AppId eq '$graphAppId'" -ErrorAction Stop)
+    if ($graphServicePrincipals.Count -ne 1) {
+        throw "Expected one Microsoft Graph service principal while checking existing Mail.Send grants."
+    }
+
+    $graphMailSendRoles = @($graphServicePrincipals[0].AppRoles | Where-Object {
+        $_.Value -eq "Mail.Send" -and $_.AllowedMemberTypes -contains "Application"
+    })
+    if ($graphMailSendRoles.Count -eq 0) {
+        throw "Could not find the Microsoft Graph application role Mail.Send."
+    }
+
+    $assignments = @(Get-EntraServicePrincipalAppRoleAssignment -ServicePrincipalId $EntraApp.Id -All -ErrorAction Stop)
+    $tenantWideAssignments = @($assignments | Where-Object {
+        $_.ResourceId -eq $graphServicePrincipals[0].Id -and
+        $graphMailSendRoles.Id -contains $_.AppRoleId
+    })
+    if ($tenantWideAssignments.Count -gt 0) {
+        throw "App '$($EntraApp.DisplayName)' already has tenant-wide Microsoft Graph Mail.Send. Remove that app-role assignment and its admin consent before applying scoped Exchange Online Mail.Send."
+    }
+}
+
 # Function to get the ID of an Entra Resource from the name
 function Get-EntraResourceID {
     param(
@@ -202,6 +276,7 @@ function New-EntraAppRegistration {
         [Parameter(Mandatory=$true)]
         [string]$DisplayName,
         [Parameter(Mandatory=$true)]
+        [AllowEmptyCollection()]
         [array]$EntraPermissions,
         [Parameter(Mandatory=$true)]
         [int]$SecretLifetimeMonths
@@ -213,7 +288,9 @@ function New-EntraAppRegistration {
         # Create the app registration using Microsoft.Entra.Applications
         $appParams = @{
             DisplayName = $DisplayName
-            RequiredResourceAccess = $EntraPermissions
+        }
+        if ($EntraPermissions.Count -gt 0) {
+            $appParams.RequiredResourceAccess = $EntraPermissions
         }
         
         $app = New-EntraApplication @appParams
@@ -317,8 +394,8 @@ function Save-Credentials {
             AppName = $Name
             AuthType = "ClientSecret"
             ClientSecret = $Credentials.ClientSecret
-            SecretExpires = $Credentials.ExpiryDate.ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
-            CreatedDate = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+            SecretExpires = $Credentials.ExpiryDate.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+            CreatedDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
             OpenIDConnectMetadataUrl = "https://login.microsoftonline.com/$($Credentials.TenantId)/v2.0/.well-known/openid-configuration"
         } | ConvertTo-Json 
         
@@ -396,9 +473,18 @@ try {
 
     if ($ListEntraResources) {
         if ($Filter) {
-            $resources = Get-EntraServicePrincipal -All | Where-Object { $_.DisplayName -like "*$Filter*" } | Select-Object DisplayName, Id, AppId
+            $resources = @(Get-EntraServicePrincipal -All | Where-Object { $_.DisplayName -like "*$Filter*" } | Select-Object DisplayName, Id, AppId)
         } else {
-            $resources = Get-EntraServicePrincipal -All | Select-Object DisplayName, Id, AppId
+            $resources = @(Get-EntraServicePrincipal -All | Select-Object DisplayName, Id, AppId)
+        }
+
+        if ($resources.Count -eq 0) {
+            Write-Error "No Entra resources found."
+            exit 1
+        }
+
+        for ($index = 0; $index -lt $resources.Count; $index++) {
+            Write-Host ("{0}. {1} (AppId: {2})" -f ($index + 1), $resources[$index].DisplayName, $resources[$index].AppId) -ForegroundColor Cyan
         }
         
         $selection = Read-Host "Enter the number of the resource you want to select (or 'q' to quit)"
@@ -421,13 +507,13 @@ try {
                 }
             }
 
-            exit 1
+            exit 0
         } elseif ($selection -eq 'q' -or $selection -eq 'quit') {
             Write-Host "Exiting..." -ForegroundColor Yellow
             exit 0
         } else {
             Write-Error "Invalid selection. Please enter a number between 1 and $($resources.Count)"
-            exit 0
+            exit 1
         }
 
     }
@@ -438,7 +524,11 @@ try {
     }
 
     if ($Permissions.EntraApplication) {
-        $appInfo = New-EntraAppRegistration -DisplayName $Permissions.EntraApplication.Name -EntraPermissions $Permissions.EntraApplication.Permission -SecretLifetimeMonths $Permissions.EntraApplication.SecretLifetimeMonths
+        $entraPermissions = @()
+        if ($Permissions.EntraApplication.Permission) {
+            $entraPermissions = @($Permissions.EntraApplication.Permission)
+        }
+        $appInfo = New-EntraAppRegistration -DisplayName $Permissions.EntraApplication.Name -EntraPermissions $entraPermissions -SecretLifetimeMonths $Permissions.EntraApplication.SecretLifetimeMonths
         if (!$appInfo) {
             throw "Failed to create app registration"
         }
@@ -448,54 +538,33 @@ try {
         }
     }
 
-    if ($Permissions.ExchangeOnlinePermissions) {
+    if ($Permissions.ExchangeOnlinePermissions -or $Permissions.ExchangeOnlineAppPermissions) {
         if (!(Connect-ToMicrosoftExchangeOnline)) {
             throw "Failed to connect to Microsoft Exchange Online"
         }
+    }
 
-        $app = $null
+    if ($Permissions.ExchangeOnlinePermissions) {
         foreach ($permission in $Permissions.ExchangeOnlinePermissions) {
             if (-not $permission.UserPrincipalName -or -not $permission.AccessRights) {
                 Write-Error "Invalid Exchange Online permission configuration"
                 exit 1
             }
 
-            $name = $null
             if ($Permissions.EntraApplication) {
                 $name = $Permissions.EntraApplication.Name
-            } elseif (!($app -and $app.DisplayName -eq $permission.EntraAppName)) {
+            } else {
                 $name = $permission.EntraAppName
-            } else {
-                Write-Error "No Entra application name found"
-                exit 1
+            }
+            if (-not $name) {
+                throw "No Entra application name found for ExchangeOnlinePermissions."
             }
 
-            $apps = @(Get-EntraServicePrincipal -Filter "DisplayName eq '$($name)'")
-            if ($apps.Count -eq 0) {
-                Write-Error "Failed to find Entra application with name '$name'"
-                exit 1
-            }
-            if ($apps.Count -gt 1) {
-                Write-Error "Multiple Entra applications found with name '$name'; use a unique EntraAppName"
-                exit 1
-            }
-            $app = $apps[0]
-
-            $exoServicePrincipal = Get-ServicePrincipal -Identity $name
-            if (!$exoServicePrincipal) {
-                Write-Host "Creating service principal for Exchange Online permissions..." -ForegroundColor Yellow
-                $exoServicePrincipal = New-ServicePrincipal -AppId ([string]$app.AppId) -ObjectId ([string]$app.Id) -DisplayName $name
-                if (!$exoServicePrincipal) {
-                    Write-Error "Failed to create service principal for Exchange Online permissions"
-                    continue
-                }
-            } else {
-                Write-Host "Service principal '$name' for Exchange Online permissions already exists, using existing one..." -ForegroundColor Yellow
-            }
-            $mailbox = Add-MailboxPermission -AccessRights $permission.AccessRights -Identity $permission.UserPrincipalName -User $exoServicePrincipal.ObjectId
+            $app = Find-EntraApplicationServicePrincipal -DisplayName $name
+            $exoServicePrincipal = Get-OrCreateExchangeOnlineServicePrincipal -EntraApp $app -DisplayName $name
+            $mailbox = Add-MailboxPermission -AccessRights $permission.AccessRights -Identity $permission.UserPrincipalName -User $exoServicePrincipal.ObjectId -ErrorAction Stop
             if (!$mailbox) {
-                Write-Error "Failed to add mailbox permission for $($permission.UserPrincipalName)"
-                continue
+                throw "Failed to add mailbox permission for $($permission.UserPrincipalName)."
             }
 
             Write-Host "✓ Added mailbox permission for $($permission.UserPrincipalName) with access rights $($permission.AccessRights) for $($app.DisplayName)" -ForegroundColor Green
@@ -520,11 +589,93 @@ try {
             }
         }
     }
+
+    if ($Permissions.ExchangeOnlineAppPermissions) {
+        foreach ($permission in $Permissions.ExchangeOnlineAppPermissions) {
+            if ([string]::IsNullOrWhiteSpace($permission.UserPrincipalName) -or
+                [string]::IsNullOrWhiteSpace($permission.Role) -or
+                $permission.Role -notmatch '^Application\s+') {
+                throw "Invalid Exchange Online application permission configuration. UserPrincipalName and an Exchange application role (for example, 'Application Mail.Send') are required."
+            }
+
+            if ($Permissions.EntraApplication) {
+                $name = $Permissions.EntraApplication.Name
+            } else {
+                $name = $permission.EntraAppName
+            }
+            if (-not $name) {
+                throw "No Entra application name found for ExchangeOnlineAppPermissions."
+            }
+
+            $app = Find-EntraApplicationServicePrincipal -DisplayName $name
+            if ($permission.Role -ieq "Application Mail.Send") {
+                Assert-NoTenantWideGraphMailSend -EntraApp $app
+            }
+            $exoServicePrincipal = Get-OrCreateExchangeOnlineServicePrincipal -EntraApp $app -DisplayName $name
+            $mailboxes = @(Get-EXOMailbox -Identity $permission.UserPrincipalName -Properties PrimarySmtpAddress -ErrorAction Stop)
+            if ($mailboxes.Count -ne 1 -or -not $mailboxes[0].PrimarySmtpAddress) {
+                throw "Expected one mailbox with a primary SMTP address for '$($permission.UserPrincipalName)'."
+            }
+            $mailbox = $mailboxes[0]
+            $smtpAddress = $mailbox.PrimarySmtpAddress.ToString()
+            $escapedSmtpAddress = $smtpAddress.Replace("'", "''")
+            $recipientFilter = "PrimarySmtpAddress -eq '$escapedSmtpAddress'"
+
+            $scopeIdentity = "$($app.AppId.ToLowerInvariant())|$($smtpAddress.ToLowerInvariant())"
+            $scopeHash = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($scopeIdentity))
+            $scopeKey = [System.Convert]::ToHexString($scopeHash).Substring(0, 16)
+            $scopeName = "AppRBAC-$scopeKey"
+            $assignmentName = "AppRBAC-$scopeKey-$($permission.Role -replace '[^A-Za-z0-9]', '')"
+
+            $managementScope = Get-ManagementScope -Identity $scopeName -ErrorAction SilentlyContinue
+            if ($managementScope) {
+                if ($managementScope.RecipientRestrictionFilter -ne $recipientFilter) {
+                    throw "Existing management scope '$scopeName' has a different recipient filter; refusing to reuse it."
+                }
+            } else {
+                $managementScope = New-ManagementScope -Name $scopeName -RecipientRestrictionFilter $recipientFilter -ErrorAction Stop
+                if (!$managementScope) {
+                    throw "Failed to create Exchange Online management scope '$scopeName'."
+                }
+                Write-Host "✓ Created Exchange Online management scope '$scopeName' for $smtpAddress" -ForegroundColor Green
+            }
+
+            $role = Get-ManagementRole -Identity $permission.Role -ErrorAction Stop
+            if (!$role) {
+                throw "Exchange Online application role '$($permission.Role)' was not found."
+            }
+
+            $roleAssignment = Get-ManagementRoleAssignment -Identity $assignmentName -ErrorAction SilentlyContinue
+            if (!$roleAssignment) {
+                $roleAssignment = New-ManagementRoleAssignment -Name $assignmentName -Role $permission.Role -App ([string]$exoServicePrincipal.ObjectId) -CustomResourceScope $scopeName -ErrorAction Stop
+                if (!$roleAssignment) {
+                    throw "Failed to assign Exchange Online application role '$($permission.Role)' to '$name'."
+                }
+                Write-Host "✓ Assigned '$($permission.Role)' to '$name' within scope '$scopeName'" -ForegroundColor Green
+            } elseif ($roleAssignment.Role -ne $permission.Role -or $roleAssignment.CustomResourceScope -ne $scopeName) {
+                throw "Existing Exchange Online role assignment '$assignmentName' does not match the requested role and scope."
+            } else {
+                Write-Host "Exchange Online role assignment '$assignmentName' already exists." -ForegroundColor Yellow
+            }
+
+            $authorizationResult = Test-ServicePrincipalAuthorization -Identity ([string]$app.AppId) -Resource $smtpAddress -ErrorAction Stop
+            Write-Host "Authorization test for ${smtpAddress}:" -ForegroundColor Cyan
+            $authorizationResult | Format-Table -AutoSize | Out-Host
+            if ($authorizationResult -and ($authorizationResult | Where-Object { $_.InScope -eq $false })) {
+                Write-Warning "Exchange Online reports that $smtpAddress is not yet in scope. Allow time for permission changes to propagate, then test again."
+            }
+        }
+    }
     
     Write-Host "✓ Script completed successfully!" -ForegroundColor Green
 }
 catch {
-    Write-Error "Script failed: $_"
+    $failureLocation = $_.InvocationInfo.PositionMessage
+    if ($failureLocation) {
+        Write-Error "Script failed: $($_.Exception.Message)`n$failureLocation"
+    } else {
+        Write-Error "Script failed: $($_.Exception.Message)"
+    }
     exit 1
 }
 finally {

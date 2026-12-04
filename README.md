@@ -1,6 +1,6 @@
 # Create Microsoft Entra apps
 
-A PowerShell script for creating Microsoft Entra app registrations, assigning configured API permissions, granting consent for application permissions, and optionally granting Exchange Online mailbox access.
+A PowerShell script for creating Microsoft Entra app registrations, assigning configured API permissions, granting consent for application permissions, and optionally configuring Exchange Online mailbox access or scoped application permissions.
 
 The script writes the app and client-secret details to a JSON credentials file. It can also look up resource and permission IDs by name.
 
@@ -18,6 +18,7 @@ The script writes the app and client-secret details to a JSON credentials file. 
 - PowerShell 7 or later (`pwsh`): [Install PowerShell](https://learn.microsoft.com/powershell/scripting/install/installing-powershell)
 - An account authorized to create app registrations and grant the configured permissions in the target tenant.
 - For mailbox permissions, an account authorized to manage the relevant Exchange Online mailboxes.
+- For scoped application permissions, an account authorized to manage Exchange Online service principals, management scopes, and role assignments.
 
 The script installs and imports the `Microsoft.Entra` and `ExchangeOnlineManagement` PowerShell modules if needed.
 
@@ -36,7 +37,7 @@ The script installs and imports the `Microsoft.Entra` and `ExchangeOnlineManagem
 
 `-BrowserLogin` uses device-code sign-in for Microsoft Entra and Exchange Online. Use it when the regular interactive sign-in flow causes issues, such as problems with the PowerShell authentication window or multiple signed-in accounts. Omit it to use the standard interactive sign-in flow; device-code sign-in may be blocked by your organization's Conditional Access policy.
 
-The script connects to Microsoft Entra, creates the app registration and service principal, applies the configured permissions, and writes credentials to the output path. If the file configures Exchange Online mailbox permissions, the script also connects to Exchange Online and applies them. You may need to sign in separately to Microsoft Entra and Exchange Online.
+The script connects to Microsoft Entra, creates the app registration and service principal, applies the configured permissions, and writes credentials to the output path. If the file configures Exchange Online permissions, the script also connects to Exchange Online and applies them. You may need to sign in separately to Microsoft Entra and Exchange Online.
 
 > [!IMPORTANT]
 > Review every requested permission before running the script. It can grant tenant-wide application permissions and admin consent; only request permissions the application needs.
@@ -49,6 +50,7 @@ Permission files are JSON. The `EntraApplication` section creates an app registr
 | --- | --- |
 | `Name` | Display name for the app registration. |
 | `SecretLifetimeMonths` | Client-secret lifetime in months. |
+| `Permission` | Optional list of Entra API permissions. Omit it or use an empty array when the app has no Entra API permissions. |
 | `ResourceAppId` | Resource application ID, or a resource display name such as `Microsoft Graph`. |
 | `ResourceAccess` | Permissions requested from that resource. |
 | `ResourceAccess[].Id` | Permission ID. App-role values can also be given by name (for example, `Mail.Send`). |
@@ -88,8 +90,7 @@ For Exchange Online mailbox access, add an `ExchangeOnlinePermissions` array. Th
 {
   "EntraApplication": {
     "Name": "Example application",
-    "SecretLifetimeMonths": 12,
-    "Permission": []
+    "SecretLifetimeMonths": 12
   },
   "ExchangeOnlinePermissions": [
     {
@@ -99,6 +100,48 @@ For Exchange Online mailbox access, add an `ExchangeOnlinePermissions` array. Th
   ]
 }
 ```
+
+For mailbox-scoped application access, use `ExchangeOnlineAppPermissions` instead. Each entry creates or reuses an Exchange Online management scope for the specified mailbox and assigns an Exchange application role to the app:
+
+| Property | Purpose |
+| --- | --- |
+| `UserPrincipalName` | Mailbox UPN to include in the scope. |
+| `Role` | Exchange Online application role, such as `Application Mail.Send`. |
+| `EntraAppName` | Existing app's display name. Include this when the app is defined outside this permission file; omit it when `EntraApplication` is defined in the same file. |
+
+```json
+{
+  "EntraApplication": {
+    "Name": "Example application",
+    "SecretLifetimeMonths": 12
+  },
+  "ExchangeOnlineAppPermissions": [
+    {
+      "UserPrincipalName": "example@domain.com",
+      "Role": "Application Mail.Send"
+    }
+  ]
+}
+```
+
+To scope an existing app, use `EntraAppName`:
+
+```json
+{
+  "ExchangeOnlineAppPermissions": [
+    {
+      "EntraAppName": "Existing app name",
+      "UserPrincipalName": "example@domain.com",
+      "Role": "Application Mail.Send"
+    }
+  ]
+}
+```
+
+The script resolves the UPN to the mailbox's primary SMTP address, creates a custom recipient scope for that mailbox, assigns the role to the Exchange Online service-principal reference, and runs `Test-ServicePrincipalAuthorization` for the target mailbox. Allow time for permission changes to propagate and rerun the authorization test if it initially reports the mailbox out of scope.
+
+> [!IMPORTANT]
+> Exchange Online Application RBAC grants are additive with Microsoft Entra application permissions. To limit `Mail.Send` to the scoped mailbox, remove any tenant-wide Microsoft Graph `Mail.Send` application permission from the app and revoke its existing admin consent before running this configuration. Keeping that Graph grant means the app can still send as other mailboxes. The script checks for an existing Graph `Mail.Send` app-role assignment and stops if it finds one. `ExchangeOnlinePermissions` is separate mailbox delegation (for example, `FullAccess`) and does not scope application `Mail.Send`.
 
 To grant mailbox access to an app that already exists, use an `ExchangeOnlinePermissions` entry with its `EntraAppName` instead of defining `EntraApplication`. See [`permissions-emailrelay_addUPN.json`](permissions-emailrelay_addUPN.json) for the format.
 
@@ -117,17 +160,17 @@ To grant mailbox access to an app that already exists, use an `ExchangeOnlinePer
 > [!NOTE]
 > Resource names are resolved using the resource display name. Permission names are resolved against the resource's app roles; use permission GUIDs for delegated scopes or whenever name resolution is unavailable.
 
-The sample files are applications specific.<br>Use as samples to create own one.
+The sample files are applications specific.</ br>Use as samples to create own one.
 
 | File | Example |
 | --- | --- |
 | [`permissions-emailrelay.json`](permissions-emailrelay.json) | Exchange Online `SMTP.SendAsApp` and mailbox access |
-| [`permissions-gdi.json`](permissions-gdi.json) | Microsoft Graph `Mail.Send` and mailbox access |
+| [`permissions-gdi.json`](permissions-gdi.json) | Exchange Online scoped `Application Mail.Send` |
 | [`permissions-intune-exports.json`](permissions-intune-exports.json) | Microsoft Graph application permissions |
 | [`permissions-shopware_smtp.json`](permissions-shopware_smtp.json) | Exchange Online SMTP and mailbox access |
 | [`permissions-swyxon.json`](permissions-swyxon.json) | Microsoft Graph permissions specified by ID |
 | [`permissions-wpo365.json`](permissions-wpo365.json) | Microsoft Graph `Mail.Send` and mailbox access |
-| `*_addUPN.json` | Grant mailbox access to an existing app |
+| [`permissions-gdi_addUPN.json`](permissions-gdi_addUPN.json) | Grant scoped `Application Mail.Send` to the existing GDI app |
 
 ## Look up resource and permission IDs
 
@@ -174,4 +217,6 @@ An error such as the following has been observed during service-principal lookup
 The operation couldn't be performed because the object 'GDI' couldn't be found on 'X.X.PROD.OUTLOOK.COM'.
 ```
 
-This is a known, unresolved Exchange Online lookup issue. In observed runs, app and mailbox-permission setup has still completed successfully despite the message. Check the Exchange Online service principal and the mailbox's permissions to confirm they are present; investigate further if either is missing.
+The script looks up the Exchange Online service-principal reference by the Entra application's AppId. If no Exchange Online reference exists yet, it creates one using the Entra service principal's ObjectId. This avoids relying on the display name, which may not resolve consistently.
+
+If the lookup or creation still fails, verify that the Entra application and service principal exist in the tenant used for Exchange Online, and that the signed-in account can manage Exchange Online service principals and mailbox permissions. The Entra application AppId and service principal ObjectId must belong to the same application and tenant.
