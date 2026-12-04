@@ -196,3 +196,6 @@ The credentials JSON contains the tenant ID, client ID, app name, client secret,
 ### Device-code sign-in is blocked
 
 If Conditional Access blocks device-code sign-in, the `-BrowserLogin` flow may fail with an access error. Use an organization-approved sign-in method or contact your Entra administrator; do not disable a Conditional Access policy without authorization.
+
+## License
+Shall be used under [GPLv3](LICENSE).
