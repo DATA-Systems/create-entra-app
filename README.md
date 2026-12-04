@@ -132,6 +132,9 @@ To grant mailbox access to an app that already exists, use an `ExchangeOnlinePer
       "AccessRights": "FullAccess"
     }
   ]
+```
+```json
+{
   "ExchangeOnlineAppPermissions": [
     {
       "EntraAppName": "Existing app name",
