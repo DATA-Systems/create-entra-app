@@ -88,10 +88,6 @@ For Exchange Online mailbox access, add an `ExchangeOnlinePermissions` array. Th
 
 ```json
 {
-  "EntraApplication": {
-    "Name": "Example application",
-    "SecretLifetimeMonths": 12
-  },
   "ExchangeOnlinePermissions": [
     {
       "UserPrincipalName": "user@example.com",
@@ -101,7 +97,7 @@ For Exchange Online mailbox access, add an `ExchangeOnlinePermissions` array. Th
 }
 ```
 
-For mailbox-scoped application access, use `ExchangeOnlineAppPermissions` instead. Each entry creates or reuses an Exchange Online management scope for the specified mailbox and assigns an Exchange application role to the app:
+For mailbox-scoped application access, use `ExchangeOnlineAppPermissions` instead.
 
 | Property | Purpose |
 | --- | --- |
@@ -111,26 +107,8 @@ For mailbox-scoped application access, use `ExchangeOnlineAppPermissions` instea
 
 ```json
 {
-  "EntraApplication": {
-    "Name": "Example application",
-    "SecretLifetimeMonths": 12
-  },
   "ExchangeOnlineAppPermissions": [
     {
-      "UserPrincipalName": "example@domain.com",
-      "Role": "Application Mail.Send"
-    }
-  ]
-}
-```
-
-To scope an existing app, use `EntraAppName`:
-
-```json
-{
-  "ExchangeOnlineAppPermissions": [
-    {
-      "EntraAppName": "Existing app name",
       "UserPrincipalName": "example@domain.com",
       "Role": "Application Mail.Send"
     }
@@ -143,7 +121,7 @@ The script resolves the UPN to the mailbox's primary SMTP address, creates a cus
 > [!IMPORTANT]
 > Exchange Online Application RBAC grants are additive with Microsoft Entra application permissions. To limit `Mail.Send` to the scoped mailbox, remove any tenant-wide Microsoft Graph `Mail.Send` application permission from the app and revoke its existing admin consent before running this configuration. Keeping that Graph grant means the app can still send as other mailboxes. The script checks for an existing Graph `Mail.Send` app-role assignment and stops if it finds one. `ExchangeOnlinePermissions` is separate mailbox delegation (for example, `FullAccess`) and does not scope application `Mail.Send`.
 
-To grant mailbox access to an app that already exists, use an `ExchangeOnlinePermissions` entry with its `EntraAppName` instead of defining `EntraApplication`. See [`permissions-emailrelay_addUPN.json`](permissions-emailrelay_addUPN.json) for the format.
+To grant mailbox access to an app that already exists, use `EntraAppName`.
 
 ```json
 {
@@ -152,6 +130,16 @@ To grant mailbox access to an app that already exists, use an `ExchangeOnlinePer
       "EntraAppName": "Existing app name",
       "UserPrincipalName": "user@example.com",
       "AccessRights": "FullAccess"
+    }
+  ]
+```
+```json
+{
+  "ExchangeOnlineAppPermissions": [
+    {
+      "EntraAppName": "Existing app name",
+      "UserPrincipalName": "example@domain.com",
+      "Role": "Application Mail.Send"
     }
   ]
 }
@@ -209,14 +197,5 @@ The credentials JSON contains the tenant ID, client ID, app name, client secret,
 
 If Conditional Access blocks device-code sign-in, the `-BrowserLogin` flow may fail with an access error. Use an organization-approved sign-in method or contact your Entra administrator; do not disable a Conditional Access policy without authorization.
 
-### Exchange Online reports that a service principal was not found
-
-An error such as the following has been observed during service-principal lookup:
-
-```text
-The operation couldn't be performed because the object 'GDI' couldn't be found on 'X.X.PROD.OUTLOOK.COM'.
-```
-
-The script looks up the Exchange Online service-principal reference by the Entra application's AppId. If no Exchange Online reference exists yet, it creates one using the Entra service principal's ObjectId. This avoids relying on the display name, which may not resolve consistently.
-
-If the lookup or creation still fails, verify that the Entra application and service principal exist in the tenant used for Exchange Online, and that the signed-in account can manage Exchange Online service principals and mailbox permissions. The Entra application AppId and service principal ObjectId must belong to the same application and tenant.
+## License
+Shall be used under [GPLv3](LICENSE).
