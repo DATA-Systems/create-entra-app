@@ -2,7 +2,7 @@
 
 A PowerShell script for creating Microsoft Entra app registrations, assigning configured API permissions, granting consent for application permissions, and optionally configuring Exchange Online mailbox access or scoped application permissions.
 
-The script writes the app and client-secret details to a JSON credentials file. It can also look up resource and permission IDs by name.
+The script writes app details and, when configured, client-secret details to a JSON credentials file. It can also look up resource and permission IDs by name.
 
 ## Contents
 
@@ -49,7 +49,7 @@ Permission files are JSON. The `EntraApplication` section creates an app registr
 | Property | Purpose |
 | --- | --- |
 | `Name` | Display name for the app registration. |
-| `SecretLifetimeMonths` | Client-secret lifetime in months. |
+| `SecretLifetimeMonths` | Optional client-secret lifetime in months. Omit this property or set it to `0` to skip creating a client secret. |
 | `Permission` | Optional list of Entra API permissions. Omit it or use an empty array when the app has no Entra API permissions. |
 | `ResourceAppId` | Resource application ID, or a resource display name such as `Microsoft Graph`. |
 | `ResourceAccess` | Permissions requested from that resource. |
@@ -77,6 +77,8 @@ Example:
   }
 }
 ```
+
+Client secrets are created only when `SecretLifetimeMonths` is greater than `0`. If the property is omitted or set to `0`, the app registration is created without a client secret, and the credentials JSON omits `AuthType`, `ClientSecret`, and `SecretExpires`.
 
 For Exchange Online mailbox access, add an `ExchangeOnlinePermissions` array. The app created in the same file is used for these entries:
 
@@ -186,7 +188,7 @@ The `-GetEntraResourceID` and `-GetEntraPermissionID` options can be combined to
 
 ## Output and secret handling
 
-The credentials JSON contains the tenant ID, client ID, app name, client secret, secret expiry, and OpenID Connect metadata URL. See [`_EXAMPLE-RESULT_auth_credentials.json`](_EXAMPLE-RESULT_auth_credentials.json) for its structure. When mailbox permissions are configured, the script adds the related Exchange Online UPNs if the credentials file already exists at the output path.
+The credentials JSON contains the tenant ID, client ID, app name, and OpenID Connect metadata URL. When a client secret is created, it also contains the secret, its expiry, and `AuthType`. See [`_EXAMPLE-RESULT_auth_credentials.json`](_EXAMPLE-RESULT_auth_credentials.json) for the secret-enabled structure. When mailbox permissions are configured, the script adds the related Exchange Online UPNs if the credentials file already exists at the output path.
 
 > [!WARNING]
 > Treat the credentials file as a secret. Do not commit it, share it, or store it in an unprotected location. Restrict access, use an approved secrets manager for deployment, and rotate or revoke the client secret if it is exposed.
