@@ -16,7 +16,7 @@
     },
     "ExchangeOnlinePermissions": [
         {
-            "UserPrincipalName": "noreply@taiyogmbh.com",
+            "UserPrincipalName": "exmaple@domain.com",
             "AccessRights": "FullAccess"
         }
     ]
